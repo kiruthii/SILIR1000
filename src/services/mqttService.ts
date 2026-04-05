@@ -22,19 +22,26 @@ export const connect = (
     client = null;
   }
 
-  // ✅ Read from broker object — not hardcoded
-  const host = broker.host?.trim();
-  const username = broker.username?.trim();
-  const password = broker.password?.trim();
-  const clientId = broker.clientId?.trim() || `silir_${Math.random().toString(16).slice(2, 8)}`;
+  // ✅ All from broker object — zero hardcoding
+  const host     = broker.host?.trim()     ?? '';
+  const username = broker.username?.trim() ?? '';
+  const password = broker.password?.trim() ?? '';
+  const clientId = broker.clientId?.trim() ||
+    `silir_${Math.random().toString(16).slice(2, 8)}`;
 
-  // HiveMQ Cloud always uses WSS port 8884
+  // HiveMQ Cloud WSS port
   const url = `wss://${host}:8884/mqtt`;
 
-  console.log('🔌 URL:', url);
-  console.log('👤 Username:', username);
-  console.log('🔑 Password:', password);
-  console.log('🪪 ClientID:', clientId);
+  console.log('🔌 URL      :', url);
+  console.log('👤 Username :', username);
+  console.log('🔑 Password :', password);
+  console.log('🪪 ClientID :', clientId);
+
+  if (!host) {
+    console.error('❌ Cannot connect — host is empty');
+    onError(new Error('Host is empty'));
+    return;
+  }
 
   client = mqtt.connect(url, {
     username,
@@ -47,10 +54,10 @@ export const connect = (
     rejectUnauthorized: false,
   });
 
-  console.log('⏳ MQTT client created, waiting for events...');
+  console.log('⏳ MQTT client created, waiting...');
 
   client.on('connect', () => {
-    console.log('✅ MQTT Connected successfully!');
+    console.log('✅ MQTT Connected!');
     onConnect();
   });
 
@@ -68,8 +75,8 @@ export const connect = (
     onError(err);
   });
 
-  client.on('close', () => console.log('🔒 MQTT closed'));
-  client.on('offline', () => console.log('📴 MQTT offline'));
+  client.on('close',     () => console.log('🔒 MQTT closed'));
+  client.on('offline',   () => console.log('📴 MQTT offline'));
   client.on('reconnect', () => console.log('🔄 MQTT reconnecting...'));
 };
 
@@ -78,7 +85,7 @@ export const subscribe = (topics: string[]): void => {
   topics.forEach((topic) => {
     client!.subscribe(topic, { qos: 0 }, (err) => {
       if (!err) console.log('📡 Subscribed:', topic);
-      else console.error('❌ Subscribe failed:', topic, err.message);
+      else      console.error('❌ Subscribe failed:', topic, err.message);
     });
   });
 };
@@ -90,7 +97,7 @@ export const publish = (topic: string, payload: string): void => {
   }
   client.publish(topic, payload, { qos: 0 }, (err) => {
     if (!err) console.log('📤 Published:', topic, '->', payload);
-    else console.error('❌ Publish failed:', err.message);
+    else      console.error('❌ Publish failed:', err.message);
   });
 };
 

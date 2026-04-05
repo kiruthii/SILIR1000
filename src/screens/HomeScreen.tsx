@@ -4,86 +4,167 @@ import {
   StyleSheet, Alert, StatusBar, ActivityIndicator,
 } from 'react-native';
 import * as DocumentPicker from 'expo-document-picker';
-import * as FileSystem from 'expo-file-system/legacy';
+
 import * as Sharing from 'expo-sharing';
 import { useApp } from '../context/AppContext';
-import { saveConfig, loadConfig, Connection } from '../utils/storage';
+import { saveConfig, Connection } from '../utils/storage';
 import { validateConfig } from '../utils/jsonParser';
 import ConnectionCard from '../components/ConnectionCard';
-
+import * as FileSystem from 'expo-file-system/legacy';
 export default function HomeScreen({ navigation }: any) {
-  const { connections, addConnection, deleteConnection } = useApp();
+  const {
+    connections,
+    addConnection,
+    deleteConnection,
+    configMap,
+    setConfigMap,
+  } = useApp();
   const [importing, setImporting] = useState(false);
 
+  // ─── Import JSON ─────────────────────────────────────────────────
   const importJSON = async () => {
-    try {
-      setImporting(true);
-      const result = await DocumentPicker.getDocumentAsync({
-        type: 'application/json',
-      });
-      if (result.canceled) return;
+  try {
+    setImporting(true);
 
-      const content = await FileSystem.readAsStringAsync(result.assets[0].uri);
-      const config = JSON.parse(content);
+    const result = await DocumentPicker.getDocumentAsync({
+      type: '*/*',
+      copyToCacheDirectory: true,
+      multiple: false,
+    });
 
-      if (!validateConfig(config)) {
-        Alert.alert('Invalid File', 'This is not a valid SILIR config JSON.');
-        return;
-      }
-
-      const conn = config.connections?.[0];
-      if (!conn) {
-        Alert.alert('Error', 'No connection found in JSON.');
-        return;
-      }
-
-      // Read ALL fields directly from the JSON — never lose the host
-      const newConn: Connection = {
-        id: conn.connectionId || Date.now().toString(),
-        name: conn.connectionName || 'Imported Device',
-        host: conn.host || '369ff97e18e2465995398bc3dd279528.s1.eu.hivemq.cloud',           // keep raw, full config has it
-        port: String(conn.webPort || conn.port || 8884),
-        status: 'disconnected',
-      };
-
-      // Always save the full raw config — overwrite any old cached version
-      await saveConfig(newConn.id, config);
-      // Then update the connection list
-      await addConnection(newConn);
-
-      Alert.alert('Imported', `"${newConn.name}" added successfully!`);
-    } catch (e: any) {
-      Alert.alert('Error', 'Failed to import: ' + e.message);
-    } finally {
-      setImporting(false);
-    }
-  };
-
-  const openDashboard = async (conn: Connection) => {
-    const config = await loadConfig(conn.id);
-    if (!config) {
-      Alert.alert('No Config', 'Please import a JSON config for this connection.');
+    if (result.canceled) {
+      console.log('❌ User cancelled file picker');
       return;
     }
 
-    // Debug: confirm host is present before navigating
-    const host = config.connections?.[0]?.host;
-    console.log('Opening dashboard, host from config:', host);
+    const asset = result.assets[0];
+    console.log('📄 File selected:');
+    console.log('   name:', asset.name);
+    console.log('   uri :', asset.uri);
+    console.log('   size:', asset.size);
+    console.log('   type:', asset.mimeType);
 
-    navigation.navigate('Dashboard', { config, connectionId: conn.id });
+    // Read content
+    let content: string;
+    try {
+      content = await FileSystem.readAsStringAsync(asset.uri, {
+        encoding: FileSystem.EncodingType.UTF8,
+      });
+      console.log('📃 File read, length:', content.length);
+    } catch (readErr: any) {
+      Alert.alert('Read Error', 'Could not read file: ' + readErr.message);
+      return;
+    }
+
+    // Parse JSON
+    let config: any;
+    try {
+      config = JSON.parse(content);
+      console.log('✅ JSON parsed successfully');
+    } catch {
+      Alert.alert('Parse Error', 'File is not valid JSON.');
+      return;
+    }
+
+    // Validate
+    if (!validateConfig(config)) {
+      Alert.alert(
+        'Invalid Config',
+        'Not a valid SILIR config.\nFile must have connections, dashboards and panels.'
+      );
+      return;
+    }
+
+    const conn = config.connections?.[0];
+    if (!conn?.host || !conn?.username) {
+      Alert.alert('Missing Data', 'Config is missing host or username.');
+      return;
+    }
+
+    const id = conn.connectionId || Date.now().toString();
+
+    const newConn: Connection = {
+      id,
+      name:   conn.connectionName || 'Imported Device',
+      host:   conn.host,
+      port:   String(conn.port || 8883),
+      status: 'disconnected',
+    };
+
+    console.log('=== IMPORT SUCCESS ===');
+    console.log('host    :', conn.host);
+    console.log('user    :', conn.username);
+    console.log('panels  :', config.panels?.length);
+    console.log('======================');
+
+    setConfigMap(id, config);
+    await saveConfig(id, config);
+    await addConnection(newConn);
+
+    Alert.alert(
+      '✅ Imported',
+      `"${newConn.name}"\n${config.panels?.length || 0} panels loaded.`
+    );
+  } catch (e: any) {
+    console.error('❌ Import error:', e.message);
+    Alert.alert('Error', e.message);
+  } finally {
+    setImporting(false);
+  }
+};
+
+  // ─── Open Dashboard ───────────────────────────────────────────────
+  const openDashboard = (conn: Connection) => {
+    // ✅ Read from in-memory configMap — always has full credentials
+    const config = configMap[conn.id];
+
+    console.log('=== OPEN DASHBOARD ===');
+    console.log('conn.id  :', conn.id);
+    console.log('found    :', !!config);
+    console.log('host     :', config?.connections?.[0]?.host);
+    console.log('username :', config?.connections?.[0]?.username);
+    console.log('password :', config?.connections?.[0]?.password);
+    console.log('panels   :', config?.panels?.length);
+    console.log('======================');
+
+    if (!config) {
+      Alert.alert(
+        'Config Not Found',
+        'Please delete this connection and re-import the JSON file.',
+        [{ text: 'OK' }]
+      );
+      return;
+    }
+
+    if (!config.connections?.[0]?.host) {
+      Alert.alert(
+        'Host Missing',
+        'Broker host is empty in config.\nPlease re-import the JSON file.',
+        [{ text: 'OK' }]
+      );
+      return;
+    }
+
+    navigation.navigate('Dashboard', { config });
   };
 
+  // ─── Delete ───────────────────────────────────────────────────────
   const handleDelete = (id: string) => {
     Alert.alert('Delete Connection', 'Are you sure?', [
       { text: 'Cancel', style: 'cancel' },
-      { text: 'Delete', style: 'destructive', onPress: () => deleteConnection(id) },
+      {
+        text: 'Delete',
+        style: 'destructive',
+        onPress: () => deleteConnection(id),
+      },
     ]);
   };
 
+  // ─── Backup ───────────────────────────────────────────────────────
   const exportBackup = async () => {
     try {
       if (!FileSystem.documentDirectory) {
-        throw new Error('Document directory is unavailable');
+        throw new Error('Document directory unavailable');
       }
       const path = FileSystem.documentDirectory + 'silir_backup.json';
       await FileSystem.writeAsStringAsync(
@@ -96,10 +177,12 @@ export default function HomeScreen({ navigation }: any) {
     }
   };
 
+  // ─── UI ───────────────────────────────────────────────────────────
   return (
     <View style={styles.container}>
       <StatusBar barStyle="light-content" backgroundColor="#0a0f1e" />
 
+      {/* Header */}
       <View style={styles.header}>
         <Text style={styles.title}>⚡ SILIR Farm</Text>
         <View style={styles.headerActions}>
@@ -115,12 +198,13 @@ export default function HomeScreen({ navigation }: any) {
         </View>
       </View>
 
+      {/* Body */}
       {connections.length === 0 ? (
         <View style={styles.empty}>
           <Text style={styles.emptyIcon}>📡</Text>
           <Text style={styles.emptyTitle}>No Connections Yet</Text>
           <Text style={styles.emptyText}>
-            Import your SILIR JSON config or set up manually
+            Import your SILIR JSON config file
           </Text>
           <TouchableOpacity style={styles.primaryBtn} onPress={importJSON}>
             <Text style={styles.primaryBtnText}>↓ Import JSON Config</Text>
@@ -136,7 +220,7 @@ export default function HomeScreen({ navigation }: any) {
         <FlatList
           data={connections}
           keyExtractor={(item) => item.id}
-          contentContainerStyle={{ padding: 16 }}
+          contentContainerStyle={styles.listContent}
           renderItem={({ item }) => (
             <ConnectionCard
               connection={item}
@@ -147,6 +231,7 @@ export default function HomeScreen({ navigation }: any) {
         />
       )}
 
+      {/* FAB */}
       <TouchableOpacity
         style={styles.fab}
         onPress={() => navigation.navigate('Setup')}
@@ -157,8 +242,12 @@ export default function HomeScreen({ navigation }: any) {
   );
 }
 
+// ─── Styles ──────────────────────────────────────────────────────────
 const styles = StyleSheet.create({
-  container: { flex: 1, backgroundColor: '#0a0f1e' },
+  container: {
+    flex: 1,
+    backgroundColor: '#0a0f1e',
+  },
   header: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -175,7 +264,7 @@ const styles = StyleSheet.create({
     fontWeight: '700',
     flex: 1,
   },
-   headerActions: {
+  headerActions: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 8,
@@ -197,26 +286,76 @@ const styles = StyleSheet.create({
     fontSize: 13,
     fontWeight: '600',
   },
-  empty: { flex: 1, justifyContent: 'center', alignItems: 'center', padding: 32 },
-  emptyIcon: { fontSize: 52, marginBottom: 16 },
-  emptyTitle: { color: '#f0f9ff', fontSize: 22, fontWeight: '700', marginBottom: 8 },
-  emptyText: { color: '#64748b', textAlign: 'center', marginBottom: 32, lineHeight: 22 },
+  empty: {
+    flex: 1,
+    justifyContent: 'center',
+    alignItems: 'center',
+    padding: 32,
+  },
+  emptyIcon: {
+    fontSize: 52,
+    marginBottom: 16,
+  },
+  emptyTitle: {
+    color: '#f0f9ff',
+    fontSize: 22,
+    fontWeight: '700',
+    marginBottom: 8,
+  },
+  emptyText: {
+    color: '#64748b',
+    textAlign: 'center',
+    marginBottom: 32,
+    lineHeight: 22,
+  },
   primaryBtn: {
-    backgroundColor: '#22d3ee', borderRadius: 12,
-    paddingVertical: 14, paddingHorizontal: 32, marginBottom: 12, width: '100%',
+    backgroundColor: '#22d3ee',
+    borderRadius: 12,
+    paddingVertical: 14,
+    paddingHorizontal: 32,
+    marginBottom: 12,
+    width: '100%',
     alignItems: 'center',
   },
-  primaryBtnText: { color: '#0a0f1e', fontWeight: '700', fontSize: 16 },
-  secondaryBtn: {
-    borderWidth: 1, borderColor: '#22d3ee44', borderRadius: 12,
-    paddingVertical: 14, paddingHorizontal: 32, width: '100%', alignItems: 'center',
+  primaryBtnText: {
+    color: '#0a0f1e',
+    fontWeight: '700',
+    fontSize: 16,
   },
-  secondaryBtnText: { color: '#22d3ee', fontWeight: '600', fontSize: 16 },
+  secondaryBtn: {
+    borderWidth: 1,
+    borderColor: '#22d3ee44',
+    borderRadius: 12,
+    paddingVertical: 14,
+    paddingHorizontal: 32,
+    width: '100%',
+    alignItems: 'center',
+  },
+  secondaryBtnText: {
+    color: '#22d3ee',
+    fontWeight: '600',
+    fontSize: 16,
+  },
+  listContent: {
+    padding: 16,
+    paddingBottom: 100,
+  },
   fab: {
-    position: 'absolute', bottom: 32, right: 24,
-    width: 56, height: 56, borderRadius: 28,
-    backgroundColor: '#22d3ee', justifyContent: 'center', alignItems: 'center',
+    position: 'absolute',
+    bottom: 32,
+    right: 24,
+    width: 56,
+    height: 56,
+    borderRadius: 28,
+    backgroundColor: '#22d3ee',
+    justifyContent: 'center',
+    alignItems: 'center',
     elevation: 8,
   },
-  fabText: { color: '#0a0f1e', fontSize: 28, fontWeight: '700', lineHeight: 32 },
+  fabText: {
+    color: '#0a0f1e',
+    fontSize: 28,
+    fontWeight: '700',
+    lineHeight: 32,
+  },
 });

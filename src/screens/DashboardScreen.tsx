@@ -16,44 +16,74 @@ export default function DashboardScreen({ route }: any) {
   const { mqttData, updateMqttData, setMqttStatus, mqttStatus } = useApp();
   const mountedRef = useRef(true);
 
+  // ── Parse everything from JSON config ──────────────────────────
+  const rawConn   = config?.connections?.[0]  ?? {};
+  const dashboard = config?.dashboards?.[0]   ?? {};
+  const dashId    = dashboard?.dashboardId    ?? '';
+  const allPanels = (config?.panels ?? []) as any[];
+  const panels    = allPanels.filter((p: any) => p.dashboardId === dashId);
+
+  // All unique subscribe topics
+  const subTopics: string[] = [
+    ...new Set(
+      panels
+        .filter((p: any) => p.mqttType === 'sub' && p.topic)
+        .map((p: any) => p.topic as string)
+    ),
+  ];
+
+  // Broker from JSON
+  const broker = {
+    host:     String(rawConn.host     ?? '').trim(),
+    port:     8884,
+    username: String(rawConn.username ?? '').trim(),
+    password: String(rawConn.password ?? '').trim(),
+    clientId: String(
+      rawConn.clientId ??
+      `silir_${Math.random().toString(16).slice(2, 8)}`
+    ).trim(),
+  };
+
+  // console.log('=== DASHBOARD FROM JSON ===');
+  // console.log('host     :', broker.host);
+  // console.log('username :', broker.username);
+  // console.log('password :', broker.password);
+  // console.log('clientId :', broker.clientId);
+  // console.log('dashId   :', dashId);
+  // console.log('panels   :', panels.length);
+  // console.log('topics   :', subTopics);
+  // console.log('===========================');
+
+  // ── MQTT connect ───────────────────────────────────────────────
   useEffect(() => {
     mountedRef.current = true;
 
-    // ✅ Hardcoded topics from your JSON
-    const subTopics = [
-      'Demo123/CH1',
-      'Demo123/DATA',
-      'Demo123/CH2',
-      'Demo123/REPLY',
-    ];
+    if (!broker.host) {
+      console.error('❌ Host is empty');
+      setMqttStatus('error');
+      return;
+    }
 
-    console.log('📡 Topics:', subTopics);
     setMqttStatus('connecting');
 
     connect(
-      {
-        host: '369ff97e18e2465995398bc3dd279528.s1.eu.hivemq.cloud',
-        port: 8884,
-        username: 'Demo123',
-        password: 'Demo$123',
-        clientId: 'silir_app_001',
-      },
+      broker,
       (topic, data) => {
         if (mountedRef.current) {
-          console.log('📨 Message:', topic, JSON.stringify(data));
+          console.log('📨', topic, JSON.stringify(data));
           updateMqttData(topic, data);
         }
       },
       () => {
         if (mountedRef.current) {
-          console.log('✅ Connected! Subscribing...');
+          console.log('✅ MQTT Connected!');
           setMqttStatus('connected');
           subscribe(subTopics);
         }
       },
       (err) => {
         if (mountedRef.current) {
-          console.error('❌ Connection error:', err.message);
+          console.error('❌ MQTT Error:', err.message);
           setMqttStatus('error');
         }
       }
@@ -66,9 +96,10 @@ export default function DashboardScreen({ route }: any) {
     };
   }, []);
 
-  const getValue = (panel: any) => {
+  // ── Value extractor ────────────────────────────────────────────
+  const getValue = (panel: any): any => {
     const topicData = mqttData[panel.topic];
-    if (!topicData) return null;
+    if (topicData === undefined || topicData === null) return null;
     if (panel.isJSONPayload && panel.jsonPath) {
       return extractValue(topicData, panel.jsonPath);
     }
@@ -77,6 +108,7 @@ export default function DashboardScreen({ route }: any) {
       : JSON.stringify(topicData);
   };
 
+  // ── Panel renderer ─────────────────────────────────────────────
   const renderPanel = (panel: any) => {
     const value = getValue(panel);
     switch (panel.type) {
@@ -95,18 +127,15 @@ export default function DashboardScreen({ route }: any) {
     }
   };
 
-  const dashboard = config.dashboards?.[0];
-  const panels: any[] = config.panels?.filter(
-    (p: any) => p.dashboardId === dashboard?.dashboardId
-  ) || [];
-
+  // ── Row layout ─────────────────────────────────────────────────
   const renderRows = () => {
     const rows: React.ReactNode[] = [];
     let i = 0;
     while (i < panels.length) {
       const panel = panels[i];
       const isFullWidth =
-        panel.panelWidth === '100' || panel.type === 'layout-decorator';
+        panel.panelWidth === '100' ||
+        panel.type === 'layout-decorator';
 
       if (isFullWidth) {
         rows.push(
@@ -124,7 +153,10 @@ export default function DashboardScreen({ route }: any) {
         rows.push(
           <View key={`row-${i}`} style={styles.halfRow}>
             {renderPanel(panel)}
-            {nextIsHalf ? renderPanel(next) : null}
+            {nextIsHalf
+              ? renderPanel(next)
+              : <View style={{ flex: 1 }} />
+            }
           </View>
         );
         i += nextIsHalf ? 2 : 1;
@@ -133,50 +165,55 @@ export default function DashboardScreen({ route }: any) {
     return rows;
   };
 
+  // ── Status ─────────────────────────────────────────────────────
   const statusColor =
-    mqttStatus === 'connected' ? '#22c55e' :
-    mqttStatus === 'error' ? '#ef4444' :
+    mqttStatus === 'connected'  ? '#22c55e' :
+    mqttStatus === 'error'      ? '#ef4444' :
     mqttStatus === 'connecting' ? '#f59e0b' : '#64748b';
 
   const statusText =
-    mqttStatus === 'connected' ? '● Live Data' :
-    mqttStatus === 'connecting' ? 'Connecting...' :
-    mqttStatus === 'error' ? '● Connection Failed' : '● Disconnected';
+    mqttStatus === 'connected'  ? '● Live Data'          :
+    mqttStatus === 'connecting' ? 'Connecting...'        :
+    mqttStatus === 'error'      ? '● Connection Failed'  :
+                                  '● Disconnected';
 
+  // ── UI ─────────────────────────────────────────────────────────
   return (
     <ScrollView
       style={styles.container}
       contentContainerStyle={{ paddingBottom: 40 }}
     >
-      {/* Status Bar */}
+      {/* Status bar */}
       <View style={styles.statusBar}>
         {mqttStatus === 'connecting' ? (
-          <ActivityIndicator
-            size="small"
-            color="#f59e0b"
-            style={{ marginRight: 8 }}
-          />
+          <ActivityIndicator size="small" color="#f59e0b" />
         ) : (
-          <View style={[styles.dot, { backgroundColor: statusColor }]} />
+          ''
         )}
         <Text style={[styles.statusText, { color: statusColor }]}>
           {statusText}
         </Text>
+        <Text style={styles.infoText}>
+          {panels.length} panels · {subTopics.length} topics
+        </Text>
       </View>
 
-      {/* Dashboard Name */}
+      {/* Dashboard name */}
       <View style={styles.dashHeader}>
-        <Text style={styles.dashName}>
+        <Text style={styles.dashName} numberOfLines={2}>
           {dashboard?.dashboardName || 'Dashboard'}
+        </Text>
+        <Text style={styles.brokerInfo} numberOfLines={1}>
+          {broker.host || 'No host'}
         </Text>
       </View>
 
       {/* Panels */}
       {panels.length === 0 ? (
         <View style={styles.noPanels}>
+          <Text style={styles.noPanelsIcon}>📭</Text>
           <Text style={styles.noPanelsText}>
-            No panels found in config.{'\n'}
-            Import your SILIR JSON file.
+            No panels found.{'\n'}Import your SILIR JSON file.
           </Text>
         </View>
       ) : (
@@ -191,24 +228,30 @@ const styles = StyleSheet.create({
   statusBar: {
     flexDirection: 'row',
     alignItems: 'center',
-    padding: 12,
+    paddingHorizontal: 16,
+    paddingVertical: 10,
     gap: 8,
     borderBottomWidth: 1,
     borderBottomColor: '#1e293b',
   },
-  dot: { width: 8, height: 8, borderRadius: 4 },
-  statusText: { fontSize: 12, fontWeight: '600' },
+  dot: { width: 8, height: 8, borderRadius: 4, flexShrink: 0 },
+  statusText: { fontSize: 12, fontWeight: '600', flex: 1 },
+  infoText: { color: '#334155', fontSize: 10 },
   dashHeader: {
     paddingHorizontal: 16,
-    paddingVertical: 12,
+    paddingVertical: 10,
+    borderBottomWidth: 1,
+    borderBottomColor: '#0f172a',
+    gap: 2,
   },
   dashName: {
-    color: '#475569',
-    fontSize: 11,
-    fontWeight: '600',
-    letterSpacing: 1,
+    color: '#94a3b8',
+    fontSize: 12,
+    fontWeight: '700',
+    letterSpacing: 0.5,
     textTransform: 'uppercase',
   },
+  brokerInfo: { color: '#1e3a5f', fontSize: 10 },
   fullRow: { width: '100%' },
   halfRow: { flexDirection: 'row' },
   noPanels: {
@@ -216,8 +259,10 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     alignItems: 'center',
     padding: 40,
-    marginTop: 60,
+    marginTop: 80,
+    gap: 16,
   },
+  noPanelsIcon: { fontSize: 40 },
   noPanelsText: {
     color: '#475569',
     textAlign: 'center',

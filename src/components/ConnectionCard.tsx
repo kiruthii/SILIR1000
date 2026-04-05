@@ -37,7 +37,7 @@ export default function ConnectionCard({ connection, onPress, onDelete }: Props)
         activeOpacity={0.85}
       >
         {/* Status dot */}
-        <View style={[styles.dot, { backgroundColor: statusColor }]} />
+        {/* <View style={[styles.dot, { backgroundColor: statusColor }]} /> */}
 
         {/* Text content */}
         <View style={styles.textBlock}>
@@ -46,18 +46,19 @@ export default function ConnectionCard({ connection, onPress, onDelete }: Props)
           </Text>
           {/* <Text style={styles.host} numberOfLines={1} ellipsizeMode="middle">
             {connection.host}
+            
           </Text> */}
-          <View style={styles.badge}>
-            {/* <Text style={styles.badgeText}>
+          {/* <View style={styles.badge}>
+            <Text style={styles.badgeText}>
               Port {connection.port}
-            </Text> */}
-            <View style={[styles.statusPill, { backgroundColor: statusColor + '22' }]}>
-              {/* <Text style={[styles.statusPillText, { color: statusColor }]}>
+            </Text> 
+             <View style={[styles.statusPill, { backgroundColor: statusColor + '22' }]}>
+               <Text style={[styles.statusPillText, { color: statusColor }]}>
                 {connection.status === 'connected' ? '● Connected' :
                  connection.status === 'error' ? '● Error' : '○ Disconnected'}
-              </Text> */}
-            </View>
-          </View>
+              </Text> 
+            </View> 
+          </View> */}
         </View>
 
         {/* Menu button */}
